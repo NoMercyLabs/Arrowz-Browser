@@ -14,13 +14,6 @@ package com.nomercylabs.arrowz.privacy
  */
 object FilterParser {
 
-    /** Rules we will not attempt. Regex rules are the big one — `/pattern/` is
-     *  a per-rule regex, which is exactly the cost the token index exists to
-     *  avoid — and procedural cosmetic rules need a query engine we do not have. */
-    private val UNSUPPORTED_OPTIONS = setOf(
-        "csp", "redirect", "redirect-rule", "removeparam", "replace", "urltransform",
-    )
-
     fun parse(lines: Sequence<String>): FilterSet {
         val network: MutableList<NetworkRule> = mutableListOf()
         val cosmetic: MutableList<CosmeticRule> = mutableListOf()
@@ -95,47 +88,11 @@ object FilterParser {
         // disambiguation the lists themselves rely on.
         if (isRegexRule(body.substringBefore('$'))) return null
 
-        var thirdParty: Boolean? = null
-        val kinds: MutableSet<ResourceKind> = mutableSetOf()
-        val includeDomains: MutableSet<String> = mutableSetOf()
-        val excludeDomains: MutableSet<String> = mutableSetOf()
-
+        var options = FilterOptions()
         val optionsAt: Int = body.lastIndexOf('$')
         if (optionsAt > 0) {
-            val options: String = body.substring(optionsAt + 1)
+            options = FilterOptions.parse(body.substring(optionsAt + 1)) ?: return null
             body = body.substring(0, optionsAt)
-
-            for (option in options.split(',')) {
-                val trimmed: String = option.trim().lowercase()
-                if (trimmed.isEmpty()) continue
-
-                val negated: Boolean = trimmed.startsWith('~')
-                val name: String = if (negated) trimmed.substring(1) else trimmed
-
-                when {
-                    name == "third-party" || name == "3p" -> thirdParty = !negated
-                    name == "first-party" || name == "1p" -> thirdParty = negated
-                    name.startsWith("domain=") -> {
-                        name.substringAfter('=').split('|').forEach { domain ->
-                            if (domain.isEmpty()) return@forEach
-                            if (domain.startsWith('~')) {
-                                excludeDomains += domain.substring(1)
-                            } else {
-                                includeDomains += domain
-                            }
-                        }
-                    }
-                    name.substringBefore('=') in UNSUPPORTED_OPTIONS -> return null
-                    else -> {
-                        val kind: ResourceKind = ResourceKind.forOption(name) ?: continue
-                        // A negated type means every other type, which this
-                        // representation cannot say. Skipped rather than
-                        // inverted wrongly.
-                        if (negated) return null
-                        kinds += kind
-                    }
-                }
-            }
         }
 
         var anchorDomain = false
@@ -162,10 +119,10 @@ object FilterParser {
             anchorDomain = anchorDomain,
             anchorStart = anchorStart,
             anchorEnd = anchorEnd,
-            thirdParty = thirdParty,
-            kinds = kinds,
-            includeDomains = includeDomains,
-            excludeDomains = excludeDomains,
+            thirdParty = options.thirdParty,
+            kinds = options.kinds,
+            includeDomains = options.includeDomains,
+            excludeDomains = options.excludeDomains,
             token = tokenOf(body),
         )
     }

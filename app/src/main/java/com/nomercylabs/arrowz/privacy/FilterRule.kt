@@ -65,7 +65,7 @@ enum class ResourceKind {
             "font" -> Font
             "media" -> Media
             "xmlhttprequest", "xhr" -> XmlHttpRequest
-            "document", "main_frame" -> Document
+            "document", "doc", "main_frame" -> Document
             "other" -> Other
             else -> null
         }
