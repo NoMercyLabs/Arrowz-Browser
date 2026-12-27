@@ -44,6 +44,28 @@ class FilterParserTest {
         assertEquals(0, parse("||example.org^\$~script").network.size)
     }
 
+    // With the option dropped, what is left of this line is `*`: every file of every site.
+    @Test
+    fun aRuleWithAnOptionWeDoNotKnowIsSkipped() {
+        assertEquals(0, parse("*\$permissions=browsing-topics=(),from=~localhost|~local").network.size)
+        assertEquals(0, parse("*\$script,3p,denyallow=gstatic.com,domain=a.com").network.size)
+        assertEquals(0, parse("@@||example.org^\$ghide").network.size)
+    }
+
+    @Test
+    fun aRuleOnlyForRequestsWeNeverSeeIsSkipped() {
+        assertEquals(0, parse("*\$ping,third-party").network.size)
+        assertEquals(0, parse("||example.org^\$popup").network.size)
+        val mixed: NetworkRule = parse("||example.org^\$popup,script").network.single()
+        assertEquals(setOf(ResourceKind.Script), mixed.kinds)
+    }
+
+    @Test
+    fun anOptionThatDoesNotChangeTheMatchKeepsTheRule() {
+        assertEquals(1, parse("||example.org^\$important").network.size)
+        assertEquals(setOf("a.com"), parse("||example.org^\$from=a.com").network.single().includeDomains)
+    }
+
     @Test
     fun aCosmeticRuleCarriesItsDomains() {
         val rule: CosmeticRule = parse("example.com,~shop.example.com##.ad").cosmetic.single()
