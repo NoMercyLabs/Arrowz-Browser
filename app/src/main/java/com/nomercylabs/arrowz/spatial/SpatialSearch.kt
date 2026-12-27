@@ -228,11 +228,15 @@ object SpatialSearch {
             else -> 0
         }.coerceAtLeast(0)
 
-    /** Across the travel axis, centre to centre. */
+    /** Across the travel axis, centre to centre. Going up or down a shared edge
+     *  counts as well: a page is laid out from its margin, not its middle. */
     private fun minorAxisDistance(direction: RemoteKey, source: Rect, candidate: Rect): Int =
         when (direction) {
-            RemoteKey.Up, RemoteKey.Down ->
-                Math.abs((source.left + source.width / 2) - (candidate.left + candidate.width / 2))
+            RemoteKey.Up, RemoteKey.Down -> minOf(
+                Math.abs((source.left + source.width / 2) - (candidate.left + candidate.width / 2)),
+                Math.abs(source.left - candidate.left),
+                Math.abs(source.right - candidate.right),
+            )
             RemoteKey.Left, RemoteKey.Right ->
                 Math.abs((source.top + source.height / 2) - (candidate.top + candidate.height / 2))
             else -> 0

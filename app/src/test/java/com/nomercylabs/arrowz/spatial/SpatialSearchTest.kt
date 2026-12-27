@@ -354,6 +354,37 @@ class SpatialSearchTest {
         assertEquals(224, (result as SpatialResult.ScrollThenRetry).dy)
     }
 
+    // Measured on a form: DOWN from a full-width choice passed the short button
+    // under its left edge, for a paragraph whose middle lay nearer.
+    @Test
+    fun aShortControlUnderTheSameLeftEdgeIsNotPassedOver() {
+        val result = SpatialSearch.search(
+            direction = RemoteKey.Down,
+            source = Rect(80, 304, 880, 352),
+            candidates = listOf(
+                Focusable("button", Rect(80, 368, 210, 404), 1),
+                Focusable("paragraph", Rect(80, 428, 571, 476), 2),
+            ),
+            viewport = Rect(0, 0, 960, 540),
+        )
+        assertEquals("button", move(result))
+    }
+
+    // Two tables side by side start on one line: reading goes on at the left.
+    @Test
+    fun readingGoesOnInTheColumnThatStartsAtTheSameEdge() {
+        val result = SpatialSearch.search(
+            direction = RemoteKey.Down,
+            source = Rect(80, 740, 571, 788),
+            candidates = listOf(
+                Focusable("right", Rect(329, 812, 448, 840), 1),
+                Focusable("left", Rect(80, 812, 297, 840), 2),
+            ),
+            viewport = Rect(0, 700, 960, 1240),
+        )
+        assertEquals("left", move(result))
+    }
+
     // Code and long quotes run past the screen, and focus left them at once.
     @Test
     fun aBlockTallerThanTheScreenIsReadToItsEndBeforeFocusLeavesIt() {
