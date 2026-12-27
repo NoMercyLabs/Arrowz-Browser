@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+OK presses where the pointer is drawn. A short press on a direction moved the
+pointer but not the dot on screen, so after a few presses OK landed beside it.
+A short press at the edge of the screen now scrolls the page.
+
+Sites load with their styling and scripts again when the tracker blocker is on.
+A blocklist update brought a rule with an option this app did not know. It
+ignored the option and kept the rest, which was a rule that matches every file
+on nearly every site. A rule with an unknown option is now skipped.
+
 ## [2026.08.17]
 
 Versions are dates from here on, and neither number is written by hand any

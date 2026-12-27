@@ -5,6 +5,9 @@
 
 package com.nomercylabs.arrowz.cursor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.nomercylabs.arrowz.input.RemoteKey
 
 /**
@@ -53,11 +56,21 @@ class CursorState(
     initialY: Float = 0f,
 ) {
 
-    var x: Float = initialX
-        private set
+    /** Observed by the screen that draws the dot, so the dot is never a copy
+     *  that lags behind the place OK presses. */
+    private var place: CursorPosition by mutableStateOf(CursorPosition(initialX, initialY))
 
-    var y: Float = initialY
-        private set
+    var x: Float
+        get() = place.x
+        private set(value) {
+            place = place.copy(x = value)
+        }
+
+    var y: Float
+        get() = place.y
+        private set(value) {
+            place = place.copy(y = value)
+        }
 
     private val held: MutableSet<RemoteKey> = mutableSetOf()
     private var heldSinceMillis: Long = 0L
@@ -86,18 +99,22 @@ class CursorState(
     /**
      * Releasing resets the ramp, so the next press starts precise again rather
      * than inheriting the speed the previous hold reached.
+     *
+     * @return whether this was a tap: a press no frame ever saw.
      */
-    fun release(key: RemoteKey, width: Int = 0, height: Int = 0) {
+    fun release(key: RemoteKey, width: Int = 0, height: Int = 0): Boolean {
         val wasHeld: Boolean = held.remove(key)
+        val isTap: Boolean = wasHeld && !movedWhileHeld
 
         // A tap that outran the frame clock still has to move something.
-        if (wasHeld && !movedWhileHeld) nudge(key, width, height)
+        if (isTap) nudge(key, width, height)
 
         if (held.isEmpty()) {
             heldSinceMillis = 0L
             lastFrameMillis = 0L
             movedWhileHeld = false
         }
+        return isTap
     }
 
     private fun nudge(key: RemoteKey, width: Int, height: Int) {
@@ -160,7 +177,7 @@ class CursorState(
         return speed.coerceAtMost(config.maxSpeedPxPerSecond)
     }
 
-    fun position(): CursorPosition = CursorPosition(x, y)
+    fun position(): CursorPosition = place
 
     private companion object {
         const val MILLIS_PER_SECOND: Float = 1000f

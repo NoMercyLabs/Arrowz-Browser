@@ -5,6 +5,8 @@
 
 package com.nomercylabs.arrowz.cursor
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import com.nomercylabs.arrowz.input.RemoteKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,6 +18,24 @@ class CursorStateTest {
 
     private fun centred(): CursorState =
         CursorState(config, initialX = 960f, initialY = 540f)
+
+    // The dot was a copy that only a frame refreshed, and a tap runs no frame:
+    // the pointer moved, the dot stayed, and OK pressed beside it.
+    @Test
+    fun aTapRedrawsWhoeverDrawsThePointer() {
+        val cursor = centred()
+        var changes = 0
+        val drawing = SnapshotStateObserver { change -> change() }
+        drawing.start()
+        drawing.observeReads(Unit, onValueChangedForScope = { changes += 1 }) { cursor.position() }
+
+        cursor.press(RemoteKey.Right, nowMillis = 0L)
+        cursor.release(RemoteKey.Right, width = 1920, height = 1080)
+        Snapshot.sendApplyNotifications()
+        drawing.stop()
+
+        assertEquals(1, changes)
+    }
 
     @Test
     fun speedStaysFlatUntilTheRampDelayPasses() {

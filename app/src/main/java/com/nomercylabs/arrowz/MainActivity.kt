@@ -1420,7 +1420,13 @@ class MainActivity : ComponentActivity() {
         is Command.StopMove -> {
             // The viewport, so a tap's nudge is clamped on screen exactly as a
             // held move is.
-            cursor.release(command.key, pageContainer.width, pageContainer.height)
+            val width: Int = pageContainer.width
+            val height: Int = pageContainer.height
+            val pressedAt: CursorPosition = cursor.position()
+            if (cursor.release(command.key, width, height)) {
+                val scroll = EdgeScroller.scrollForTap(command.key, pressedAt, width, height)
+                host?.view?.scrollBy(scroll.dx, scroll.dy)
+            }
             cursorMoving = cursor.isMoving
             true
         }
@@ -1909,12 +1915,10 @@ private fun BrowserScreen(
     val widthPx: Int = with(density) { configuration.screenWidthDp.dp.roundToPx() }
     val heightPx: Int = with(density) { configuration.screenHeightDp.dp.roundToPx() }
 
-    var position: CursorPosition by remember { mutableStateOf(CursorPosition(0f, 0f)) }
     var edgeHeldSinceMillis: Long by remember { mutableStateOf(0L) }
 
     LaunchedEffect(widthPx, heightPx) {
         cursor.centreIn(widthPx, heightPx)
-        position = cursor.position()
     }
 
     // Keyed on movement so the loop exists only while there is something to
@@ -1932,10 +1936,9 @@ private fun BrowserScreen(
 
                 if (cursor.isMoving) {
                     cursor.advance(frameMillis, widthPx, heightPx)
-                    position = cursor.position()
 
                     val scroll = EdgeScroller.scrollFor(
-                        position = position,
+                        position = cursor.position(),
                         width = widthPx,
                         height = heightPx,
                         heldMillis = if (edgeHeldSinceMillis == 0L) 0L else frameMillis - edgeHeldSinceMillis,
@@ -2037,7 +2040,7 @@ private fun BrowserScreen(
         // Hidden while a chrome surface or the home screen is up, so it is never
         // ambiguous on screen which of the two focus systems the D-pad drives.
         CursorOverlay(
-            position = position,
+            position = cursor.position(),
             visible = chrome == ChromeSurface.None && !showHome && !focusMode,
         )
 
