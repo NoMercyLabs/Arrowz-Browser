@@ -31,6 +31,8 @@ data class PageFocusable(
     val focusable: Focusable,
     val isFixed: Boolean,
     val section: String = "document",
+    /** Text or a picture: somewhere to stand while reading, not a control. */
+    val isReading: Boolean = false,
 )
 
 /**
@@ -70,6 +72,7 @@ object PageSnapshotParser {
                 ),
                 isFixed = item.optBoolean("fixed"),
                 section = item.optString("section").ifEmpty { "document" },
+                isReading = item.optBoolean("reading"),
             )
         }
 

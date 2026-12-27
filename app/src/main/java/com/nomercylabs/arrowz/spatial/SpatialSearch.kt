@@ -24,13 +24,15 @@ data class Focusable(val id: String, val rect: Rect, val documentOrder: Int)
  *
  * [Move] names the winner. [ScrollThenRetry] means the best candidate is far
  * enough outside the viewport that throwing focus there would put it somewhere
- * the viewer cannot see; scroll first and search again. [LeavePage] means there
+ * the viewer cannot see; scroll first and search again. [Scroll] is a whole
+ * press: the block being read goes on past the screen. [LeavePage] means there
  * is nothing in that direction and the page cannot scroll further, so the
  * chrome takes over — a press that does nothing at all is a defect.
  */
 sealed interface SpatialResult {
     data class Move(val id: String) : SpatialResult
     data class ScrollThenRetry(val dx: Int, val dy: Int) : SpatialResult
+    data class Scroll(val dy: Int) : SpatialResult
     data object LeavePage : SpatialResult
 }
 
@@ -56,6 +58,9 @@ object SpatialSearch {
         viewport: Rect,
         canScroll: Boolean = true,
     ): SpatialResult {
+        val unread: Int = unreadPart(direction, source, viewport)
+        if (canScroll && unread != 0) return SpatialResult.Scroll(unread)
+
         val inDirection: List<Focusable> = candidates
             .filter { candidate -> isBeyond(direction, source, candidate.rect) }
 
@@ -79,11 +84,44 @@ object SpatialSearch {
          * the same rule rather than a second one.
          */
         val onScreen: List<Focusable> = inDirection
-            .filter { candidate -> !isOffscreen(candidate.rect, viewport) }
+            .filter { candidate -> canLandOn(direction, candidate.rect, viewport) }
         if (onScreen.isNotEmpty()) return SpatialResult.Move(best(direction, source, onScreen).id)
 
         if (!canScroll) return SpatialResult.LeavePage
         return revealScroll(direction, best(direction, source, inDirection).rect, viewport)
+    }
+
+    /** The most one press may move the page along an axis of [length]. Less than
+     *  a screen, so the viewer keeps sight of the line they were on. */
+    fun pressTravel(length: Int): Int = (length * PRESS_SHARE).toInt().coerceAtLeast(1)
+
+    /** How far to scroll through a block taller than the screen before focus
+     *  may leave it, or zero when its end is already on screen. */
+    private fun unreadPart(direction: RemoteKey, source: Rect, viewport: Rect): Int {
+        val isVisible: Boolean = source.top < viewport.bottom && source.bottom > viewport.top
+        if (source.height <= viewport.height || !isVisible) return 0
+
+        val step: Int = pressTravel(viewport.height)
+        val below: Int = source.bottom - viewport.bottom
+        val above: Int = viewport.top - source.top
+        return when {
+            direction == RemoteKey.Down && below > OFFSCREEN_TOLERANCE ->
+                (below + REVEAL_MARGIN).coerceAtMost(step)
+            direction == RemoteKey.Up && above > OFFSCREEN_TOLERANCE ->
+                -(above + REVEAL_MARGIN).coerceAtMost(step)
+            else -> 0
+        }
+    }
+
+    /** A block taller than the screen never fits, so there the edge the viewer
+     *  arrives at decides. */
+    private fun canLandOn(direction: RemoteKey, target: Rect, viewport: Rect): Boolean {
+        if (target.height <= viewport.height) return !isOffscreen(target, viewport)
+        return when (direction) {
+            RemoteKey.Down -> target.top in viewport.top until viewport.bottom
+            RemoteKey.Up -> target.bottom in viewport.top + 1..viewport.bottom
+            else -> target.top < viewport.bottom && target.bottom > viewport.top
+        }
     }
 
     private fun best(direction: RemoteKey, source: Rect, candidates: List<Focusable>): Focusable =
@@ -208,7 +246,7 @@ object SpatialSearch {
 
     /**
      * Scrolls exactly far enough to bring [target] inside the viewport, never
-     * further than a screenful.
+     * further than one press may go.
      *
      * The blind screenful this replaces is what makes a television browser feel
      * like it is throwing the page around: one press past the last visible link
@@ -222,8 +260,8 @@ object SpatialSearch {
      * leave the retry reading the same geometry forever.
      */
     private fun revealScroll(direction: RemoteKey, target: Rect, viewport: Rect): SpatialResult {
-        val vertical: Int = (viewport.height - SCROLL_OVERLAP).coerceAtLeast(1)
-        val horizontal: Int = (viewport.width - SCROLL_OVERLAP).coerceAtLeast(1)
+        val vertical: Int = pressTravel(viewport.height)
+        val horizontal: Int = pressTravel(viewport.width)
         return when (direction) {
             RemoteKey.Down ->
                 SpatialResult.ScrollThenRetry(
@@ -249,13 +287,11 @@ object SpatialSearch {
         }
     }
 
-    /** A screenful less an overlap, so the line that was at the edge is still
-     *  readable after the scroll and the viewer keeps their place. Used only
-     *  when the direction holds no candidate at all, so there is nothing to
-     *  measure a smaller move against. */
+    /** Used only when the direction holds no candidate at all, so there is
+     *  nothing to measure a smaller move against. */
     private fun scrollFor(direction: RemoteKey, viewport: Rect): SpatialResult {
-        val vertical: Int = viewport.height - SCROLL_OVERLAP
-        val horizontal: Int = viewport.width - SCROLL_OVERLAP
+        val vertical: Int = pressTravel(viewport.height)
+        val horizontal: Int = pressTravel(viewport.width)
         return when (direction) {
             RemoteKey.Up -> SpatialResult.ScrollThenRetry(0, -vertical)
             RemoteKey.Down -> SpatialResult.ScrollThenRetry(0, vertical)
@@ -267,7 +303,7 @@ object SpatialSearch {
 
     private const val MAJOR_WEIGHT: Long = 13
     private const val OFFSCREEN_TOLERANCE: Int = 8
-    private const val SCROLL_OVERLAP: Int = 64
+    private const val PRESS_SHARE: Float = 0.6f
 
     /** Landing flush against the edge of the screen reads as half cut off on a
      *  television, so a revealed candidate is brought a little further in. */

@@ -7,6 +7,8 @@ package com.nomercylabs.arrowz.spatial
 
 import android.webkit.WebView
 import com.nomercylabs.arrowz.input.RemoteKey
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Drives [SpatialSearch] against a live page.
@@ -96,6 +98,7 @@ class SpatialNavBridge(private val webView: () -> WebView?) {
         onScroll: (dx: Int, dy: Int) -> Unit,
         onLeavePage: () -> Unit,
         attempt: Int,
+        origin: Int? = null,
     ) {
         readSnapshot { snapshot ->
             hasModal = snapshot?.hasModal == true
@@ -220,15 +223,18 @@ class SpatialNavBridge(private val webView: () -> WebView?) {
                  * direction whatever it claims about its own scroll extent, and
                  * the chrome takes the key rather than the press vanishing.
                  *
-                 * Several looks rather than one, because the scroll is now
-                 * measured against the next candidate rather than being a
-                 * screenful: a gap wider than the screen — a full-bleed image,
-                 * an advert, a long block of prose — takes more than one move to
-                 * cross, and giving up after the first left focus stranded in
-                 * the middle of a page that plainly had more below it.
+                 * Several looks rather than one, but together no further than
+                 * one press may go: running on to the next control carried the
+                 * viewer past everything there was to read on the way.
                  */
                 is SpatialResult.ScrollThenRetry -> {
-                    onScroll(result.dx, result.dy)
+                    val vertical: Boolean = result.dy != 0
+                    val here: Int = if (vertical) snapshot.scrollY else snapshot.scrollX
+                    val length: Int = snapshot.viewport.run { if (vertical) height else width }
+                    val left: Int = SpatialSearch.pressTravel(length) - abs(here - (origin ?: here))
+                    if (left <= SPENT_TOLERANCE) return@readSnapshot
+
+                    scrollView(snapshot, result.dx.coerceIn(-left, left), result.dy.coerceIn(-left, left), onScroll)
                     if (attempt >= MAX_SCROLL_STEPS) {
                         onLeavePage()
                     } else {
@@ -246,17 +252,26 @@ class SpatialNavBridge(private val webView: () -> WebView?) {
                          * is where the presses that appear to do nothing were.
                          */
                         awaitScroll(
-                            vertical = result.dy != 0,
-                            before = if (result.dy != 0) snapshot.scrollY else snapshot.scrollX,
+                            vertical = vertical,
+                            before = here,
                             waits = 0,
                         ) {
-                            move(direction, onScroll, onLeavePage, attempt + 1)
+                            move(direction, onScroll, onLeavePage, attempt + 1, origin ?: here)
                         }
                     }
                 }
+                is SpatialResult.Scroll -> scrollView(snapshot, 0, result.dy, onScroll)
                 SpatialResult.LeavePage -> onLeavePage()
             }
         }
+    }
+
+    /** The search counts in the page's CSS pixels and the view scrolls in the
+     *  screen's own, which on a television are half the size. */
+    private fun scrollView(snapshot: PageSnapshot, dx: Int, dy: Int, onScroll: (dx: Int, dy: Int) -> Unit) {
+        val view: WebView = webView() ?: return
+        val scale: Float = view.width.toFloat() / snapshot.viewport.width
+        onScroll((dx * scale).roundToInt(), (dy * scale).roundToInt())
     }
 
     /**
@@ -349,9 +364,12 @@ class SpatialNavBridge(private val webView: () -> WebView?) {
              * still reachable — they are on screen and the search crosses into
              * them — but they are not where somebody is put when a page opens.
              */
-            val first: PageFocusable = elements
+            val onScreen: List<PageFocusable> = elements
                 .filter { element -> !element.isFixed && isOnScreen(element.focusable.rect, snapshot) }
+            val first: PageFocusable = onScreen
+                .filter { element -> !element.isReading }
                 .minByOrNull { element -> element.focusable.documentOrder }
+                ?: onScreen.minByOrNull { element -> element.focusable.documentOrder }
                 ?: elements.filter { element -> !element.isFixed }
                     .minByOrNull { element -> element.focusable.documentOrder }
                 ?: elements.minByOrNull { element -> element.focusable.documentOrder }
@@ -492,6 +510,9 @@ class SpatialNavBridge(private val webView: () -> WebView?) {
          *  after which the page is not going to move and the search should find
          *  that out rather than this waiting forever. */
         const val MAX_SETTLE_POLLS: Int = 8
+
+        /** What rounding between page and screen pixels can leave over of a press. */
+        const val SPENT_TOLERANCE: Int = 8
     }
 
     private fun unwrap(value: String?): String? {

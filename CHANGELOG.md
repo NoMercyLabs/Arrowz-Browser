@@ -6,7 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+Focus mode reads a page. Headings, paragraphs, lists, code, tables and pictures
+are stops now, not only links and buttons. One press moves the page at most a
+bit over half a screen, where it used to run on to the next button. A block
+taller than the screen is read to its end before focus moves on.
+
 ### Fixed
+
+Focus moves on from a radio button or checkbox inside its label. The next press
+used to start from the control before it and land on the same choice again.
 
 OK presses where the pointer is drawn. A short press on a direction moved the
 pointer but not the dot on screen, so after a few presses OK landed beside it.

@@ -354,17 +354,49 @@ class SpatialSearchTest {
         assertEquals(224, (result as SpatialResult.ScrollThenRetry).dy)
     }
 
-    /** And never more than a screenful, however far away the candidate is, or
-     *  the page teleports and the viewer loses their place entirely. */
+    // Code and long quotes run past the screen, and focus left them at once.
     @Test
-    fun revealingSomethingVeryFarAwayStillMovesAtMostAScreenful() {
+    fun aBlockTallerThanTheScreenIsReadToItsEndBeforeFocusLeavesIt() {
+        val screen = Rect(0, 0, 960, 540)
+        val next = listOf(at("next", left = 0, top = 1240, order = 2))
+        fun press(source: Rect): SpatialResult =
+            SpatialSearch.search(RemoteKey.Down, source, next, screen)
+
+        assertEquals(SpatialResult.Scroll(324), press(Rect(0, 100, 800, 1200)))
+        assertEquals(SpatialResult.Scroll(84), press(Rect(0, -500, 800, 600)))
+        assertTrue(press(Rect(0, -600, 800, 500)) is SpatialResult.ScrollThenRetry)
+    }
+
+    @Test
+    fun aBlockTallerThanTheScreenIsEnteredAtTheEdgeTheViewerArrivesAt() {
+        val screen = Rect(0, 0, 960, 540)
+        val fromAbove = SpatialSearch.search(
+            direction = RemoteKey.Down,
+            source = Rect(0, 100, 800, 140),
+            candidates = listOf(at("code", left = 0, top = 200, height = 1400)),
+            viewport = screen,
+        )
+        val fromBelow = SpatialSearch.search(
+            direction = RemoteKey.Up,
+            source = Rect(0, 400, 800, 440),
+            candidates = listOf(at("code", left = 0, top = -1100, height = 1400)),
+            viewport = screen,
+        )
+        assertEquals("code", move(fromAbove))
+        assertEquals("code", move(fromBelow))
+    }
+
+    /** And never more than one press may go, however far away the candidate is,
+     *  or the page teleports and the viewer loses their place entirely. */
+    @Test
+    fun revealingSomethingVeryFarAwayMovesOnlyPartOfAScreen() {
         val result = SpatialSearch.search(
             direction = RemoteKey.Down,
             source = Rect(0, 400, 200, 440),
             candidates = listOf(at("milesBelow", left = 0, top = 9000, order = 1)),
             viewport = Rect(0, 0, 960, 540),
         )
-        assertEquals(476, (result as SpatialResult.ScrollThenRetry).dy)
+        assertEquals(324, (result as SpatialResult.ScrollThenRetry).dy)
     }
 
     @Test

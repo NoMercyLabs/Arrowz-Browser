@@ -39,7 +39,7 @@
    */
   var FOCUSABLE = [
     'a[href]', 'button', 'input', 'select', 'textarea', 'summary', 'audio[controls]',
-    'video[controls]', '[tabindex]', '[contenteditable]',
+    'video[controls]', '[tabindex]:not([tabindex="-1"])', '[contenteditable]',
     'label[for]', 'label:has(input)', 'label:has(select)', 'label:has(textarea)',
     '[role="button"]', '[role="link"]', '[role="menuitem"]', '[role="tab"]',
     '[role="checkbox"]', '[role="radio"]', '[role="switch"]', '[role="option"]',
@@ -52,7 +52,16 @@
     .filter(function (selector) { return selector.indexOf(':has(') < 0; })
     .join(',');
 
+  /** Somewhere to stand while reading. */
+  var READING = 'h1,h2,h3,h4,h5,h6,p,li,dt,dd,pre,blockquote,figcaption,tr,img,video';
+
+  /** Text in here belongs to the control, which is a stop already. */
+  var CONTROL = 'a[href],button,summary,label,select,[role="button"],[role="link"],' +
+    '[role="menuitem"],[role="tab"],[role="option"]';
+
   var MIN_SIZE = 8;
+  var MIN_PICTURE_SIZE = 48;
+  var COVER_MARGIN = 16;
 
   /** A third of the screen is a dialog rather than an embed. */
   var BLOCKING_FRAME_SHARE = 0.33;
@@ -136,7 +145,10 @@
 
     var style = window.getComputedStyle(element);
     if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') return false;
-    if (element.disabled) return false;
+    // Not `element.disabled`: a disabled fieldset switches off everything in it
+    // without marking any of it.
+    if (element.matches(':disabled')) return false;
+    if (element.control && element.control.matches(':disabled')) return false;
     if (element.getAttribute('aria-hidden') === 'true') return false;
 
     if (box.width < MIN_SIZE || box.height < MIN_SIZE) return false;
@@ -204,12 +216,62 @@
    * rather than skip the part it dislikes. On a WebView that old, one bad
    * selector would cost the page every focusable it has.
    */
-  function focusableElements() {
+  function stopElements() {
     try {
-      return document.querySelectorAll(FOCUSABLE);
+      return document.querySelectorAll(FOCUSABLE + ',' + READING);
     } catch (error) {
-      return document.querySelectorAll(FOCUSABLE_WITHOUT_HAS);
+      return document.querySelectorAll(FOCUSABLE_WITHOUT_HAS + ',' + READING);
     }
+  }
+
+  function isControl(element) {
+    try {
+      return element.matches(FOCUSABLE);
+    } catch (error) {
+      return element.matches(FOCUSABLE_WITHOUT_HAS);
+    }
+  }
+
+  /** Whether text or a picture is worth standing on. */
+  function isReadable(element, box) {
+    if (element.closest(CONTROL)) return false;
+    var tag = element.tagName.toLowerCase();
+    if (tag === 'img' || tag === 'video') {
+      return box.width >= MIN_PICTURE_SIZE && box.height >= MIN_PICTURE_SIZE;
+    }
+    return element.textContent.trim() !== '';
+  }
+
+  /** The search only moves to what lies beyond the source, so a block around
+   *  another stop would make the inner one unreachable. */
+  function dropBlocksAroundStops(results, elements) {
+    var around = new Set();
+    results.forEach(function (entry) {
+      var node = elements[entry.elementIndex].parentElement;
+      for (; node && !around.has(node); node = node.parentElement) around.add(node);
+    });
+    return results.filter(function (entry) {
+      return !entry.reading || !around.has(elements[entry.elementIndex]);
+    });
+  }
+
+  function isChoice(control) {
+    return control.type === 'checkbox' || control.type === 'radio';
+  }
+
+  /** A label around its control is one stop: the label for a small box to tick,
+   *  the control for everything else. */
+  function dropWrappedTwins(results, elements) {
+    var present = new Set(results.map(function (entry) { return elements[entry.elementIndex]; }));
+    return results.filter(function (entry) {
+      var element = elements[entry.elementIndex];
+      var label = element.tagName.toLowerCase() === 'label' ? element : element.closest('label');
+      var control = label && label.control;
+      if (!control || !label.contains(control)) return true;
+      if (!present.has(label) || !present.has(control)) return true;
+      if (element === label) return isChoice(control);
+      return element !== control || !isChoice(control);
+    });
   }
 
   /**
@@ -306,7 +368,7 @@
   function collect() {
     restoreRingIfStripped();
     var modal = openModal();
-    var elements = focusableElements();
+    var elements = stopElements();
     var results = [];
     var order = 0;
 
@@ -351,6 +413,9 @@
       if (box.bottom < bandTop || box.top > bandBottom) continue;
       if (box.right < bandLeft || box.left > bandRight) continue;
 
+      var reading = !isControl(element);
+      if (reading && !isReadable(element, box)) continue;
+
       var fixed = isFixed(element, fixedCache);
       if (!isVisible(element, fixed, box)) continue;
       if (!element.__nmSpatialId) {
@@ -367,10 +432,15 @@
         // A sticky header and the body it floats over are their own groups, or
         // focus ping-pongs between them on every press.
         fixed: fixed,
-        section: sectionOf(element)
+        reading: reading,
+        // Coming back into a list to read starts where the press points, not at
+        // the item it was left on.
+        section: reading ? 'document' : sectionOf(element)
       });
     }
-    var collected = dropDuplicateLabels(results, elements);
+    var collected = dropBlocksAroundStops(
+      dropWrappedTwins(dropDuplicateLabels(results, elements), elements), elements
+    );
 
     lastCollected.clear();
     for (var cacheIndex = 0; cacheIndex < collected.length; cacheIndex++) {
@@ -436,7 +506,7 @@
     // The full walk stays as the fallback, and goes through the same guarded
     // selector as everything else: `:has()` is newer than this app's minimum
     // Android version, and an unsupported selector throws for the whole string.
-    var elements = focusableElements();
+    var elements = stopElements();
     for (var index = 0; index < elements.length; index++) {
       if (elements[index].__nmSpatialId === id) return elements[index];
     }
@@ -539,10 +609,12 @@
       } catch (error) {
         element.focus();
       }
-    } else if (document.activeElement && document.activeElement !== document.body) {
-      // And take focus off whatever had it, or the previous field keeps the
-      // caret and the keyboard stays up behind the ring.
-      try { document.activeElement.blur(); } catch (error) { /* not blurrable */ }
+    }
+    // Text, a label and a text field do not take DOM focus here. The stop before
+    // them would keep it, and the next press would start from there again.
+    var active = document.activeElement;
+    if (active && active !== element && active !== document.body) {
+      try { active.blur(); } catch (error) { /* not blurrable */ }
     }
 
     // Except when the element is not fully on screen. Focus was landing on
@@ -553,10 +625,31 @@
     var box = element.getBoundingClientRect();
     var offscreen = box.left < 0 || box.top < 0 ||
       box.right > window.innerWidth || box.bottom > window.innerHeight;
-    if (offscreen) {
+    if (offscreen && box.height <= window.innerHeight) {
       element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    uncover(element);
     return true;
+  }
+
+  /** Moves the page down when a header that stays in place covers the top of
+   *  the stop, which is where every walk upward ends otherwise. */
+  function uncover(element) {
+    var box = element.getBoundingClientRect();
+    if (box.top < 0 || box.top >= window.innerHeight) return;
+    var node = document.elementFromPoint(box.left + box.width / 2, box.top + 1);
+    if (!node || element.contains(node) || node.contains(element)) return;
+    while (node && node !== document.body) {
+      var position = window.getComputedStyle(node).position;
+      if (position === 'fixed' || position === 'sticky') {
+        var cover = node.getBoundingClientRect();
+        if (cover.top <= 0 && !node.contains(element)) {
+          window.scrollBy({ top: box.top - cover.bottom - COVER_MARGIN, behavior: 'instant' });
+        }
+        return;
+      }
+      node = node.parentElement;
+    }
   }
 
   /**
@@ -643,13 +736,14 @@
    */
   function probe() {
     var snapshot = collect();
+    var controls = snapshot.elements.filter(function (entry) { return !entry.reading; });
     var visible = 0;
-    for (var index = 0; index < snapshot.elements.length; index++) {
-      var box = snapshot.elements[index];
+    for (var index = 0; index < controls.length; index++) {
+      var box = controls[index];
       if (box.bottom > 0 && box.top < snapshot.viewportHeight) visible++;
     }
     return {
-      total: snapshot.elements.length,
+      total: controls.length,
       visible: visible,
       viewportHeight: snapshot.viewportHeight,
       stealsFocus: pageMovedFocusItself(),
